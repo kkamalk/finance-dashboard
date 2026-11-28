@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Balance | Personal Finance</title>
+<link rel="stylesheet" href="styles.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<header><div class="shell top"><a class="brand" href="#overview"><span>◈</span> Balance</a><nav aria-label="Dashboard"><a href="#overview">Overview</a><a href="#transactions">Transactions</a></nav><button id="theme" class="secondary" type="button">Dark mode</button></div></header>
+<main class="shell" id="overview">
+<div class="intro"><div><h1>Financial overview</h1><p>See where your money goes and how much you save.</p></div><button id="add" class="primary" type="button">＋ Add transaction</button></div>
+<div class="period"><label for="month">Reporting month</label><input id="month" type="month"></div>
+<section class="metrics" aria-label="Account summary">
+<article class="card balance"><span>Total balance</span><strong id="balance"></strong><small>Across all transactions</small></article>
+<article class="card"><span>↙ Monthly income</span><strong id="income"></strong><small>Money received</small></article>
+<article class="card"><span>↗ Monthly expenses</span><strong id="expenses"></strong><small>Money spent</small></article>
+</section>
+<section class="charts" aria-label="Monthly charts">
+<article class="card"><h2>Spending by category</h2><p>Select a category to explore its share.</p><div class="spending"><div class="donut" id="donut"><div><small id="donut-label">Total spending</small><strong id="donut-value"></strong></div></div><div id="legend" class="legend"></div></div></article>
+<article class="card savings"><h2>Monthly savings</h2><p>Income minus expenses for the selected month.</p><strong id="saved"></strong><label for="progress" id="goal-status">Savings goal</label><progress id="progress" max="100" value="0"></progress><form id="goal-form"><label for="goal">Monthly goal ($)</label><div><input id="goal" type="number" min="1" max="100000000" step="0.01" required><button class="secondary">Save goal</button></div></form></article>
+</section>
+<section class="card history" id="transactions"><div class="section-top"><div><h2>Recent transactions</h2><p id="history-month"></p></div><label>Show <select id="filter"><option value="all">All types</option><option value="income">Income</option><option value="expense">Expenses</option></select></label></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Transaction</th><th scope="col">Category</th><th scope="col">Date</th><th scope="col">Amount</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<p id="notice" role="status"></p>
+</main>
+<dialog id="dialog" aria-labelledby="dialog-title"><form id="transaction"><h2 id="dialog-title">Add transaction</h2><label>Type<select name="type" id="type"><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Description<input name="description" required maxlength="80" placeholder="e.g. Grocery shopping"></label><label>Category<select name="category" id="category" required></select></label><div class="form-grid"><label>Amount ($)<input name="amount" type="number" min="0.01" max="100000000" step="0.01" required></label><label>Date<input name="date" type="date" required></label></div><div class="actions"><button id="cancel" class="secondary" type="button">Cancel</button><button class="primary">Save transaction</button></div></form></dialog>
+</body>
+</html>
