@@ -15,7 +15,8 @@ const categories = {
   expense: ["Housing", "Food", "Transport", "Shopping", "Entertainment", "Other"],
   income: ["Salary", "Freelance", "Other"]
 };
-const colors = ["#27876a", "#68b69a", "#d4a351", "#7964b2", "#448db2", "#ae627e"];
+const colors = ["#d4af37", "#efd9a0", "#a8742a", "#c9c9c9", "#6c7a89", "#c98b7b"];
+const shortMonth = new Intl.DateTimeFormat("en-US", { month: "short" });
 const sample = [
   ["Monthly salary", "Salary", "income", 450000, 1],
   ["Apartment rent", "Housing", "expense", 145000, 1],
@@ -69,7 +70,7 @@ function report(message, persisted) {
   $("notice").textContent = persisted ? message : message + " Browser storage is unavailable. This change lasts until you close or reload the page.";
 }
 
-setTheme(read("theme", matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+setTheme(read("theme", "dark"));
 $("theme").addEventListener("click", () => {
   const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   setTheme(theme);
@@ -126,8 +127,93 @@ monthInput.addEventListener("change", () => {
 });
 $("filter").addEventListener("change", () => renderTransactions(monthlyTransactions()));
 
-function monthlyTransactions() {
-  return transactions.filter((item) => item.date.startsWith(monthInput.value + "-"));
+function monthlyTransactions(month = monthInput.value) {
+  return transactions.filter((item) => item.date.startsWith(month + "-"));
+}
+
+function monthOffset(month, offset) {
+  const [year, index] = month.split("-").map(Number);
+  return localDate(new Date(year, index - 1 + offset, 1)).slice(0, 7);
+}
+
+function summarize(month) {
+  const items = monthlyTransactions(month);
+  const sumType = (type) => items.reduce((sum, item) => sum + (item.type === type ? item.cents : 0), 0);
+  const income = sumType("income");
+  const expenses = sumType("expense");
+  const saved = income - expenses;
+  const goal = goals[month] ?? defaultGoal;
+  return { month, items, income, expenses, saved, goal, met: saved >= goal };
+}
+
+function renderGoalProgress({ month, saved, goal, met }) {
+  const [year, index] = month.split("-").map(Number);
+  const daysInMonth = new Date(year, index, 0).getDate();
+  const remaining = Math.max(0, goal - saved);
+  let status;
+  let daysLeft;
+  if (month < currentMonth) {
+    daysLeft = 0;
+    status = met ? "met" : "missed";
+  } else if (month > currentMonth) {
+    daysLeft = daysInMonth;
+    status = met ? "met" : "upcoming";
+  } else {
+    daysLeft = daysInMonth - today.getDate() + 1;
+    const expected = goal * (today.getDate() / daysInMonth);
+    status = met ? "met" : saved >= expected ? "on-track" : "behind";
+  }
+  const labels = { met: "Goal reached", missed: "Missed", upcoming: "Upcoming", "on-track": "On track", behind: "Behind pace" };
+  const badge = $("goal-badge");
+  badge.className = "badge " + status;
+  badge.textContent = labels[status];
+  $("goal-remaining").textContent = met ? "Goal reached" : money(remaining);
+  $("goal-pace").textContent = met ? "—" : daysLeft ? money(Math.ceil(remaining / daysLeft)) : "Month ended";
+}
+
+function renderTracker(selected) {
+  const months = [5, 4, 3, 2, 1, 0].map((back) => summarize(monthOffset(selected.month, -back)));
+  const scale = Math.max(1, ...months.flatMap((entry) => [entry.saved, entry.goal])) * 1.1;
+  const list = $("goal-history");
+  list.replaceChildren();
+  for (const entry of months) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = entry.met ? "met" : "";
+    if (entry.month === selected.month) button.setAttribute("aria-current", "true");
+    const name = monthName.format(new Date(entry.month + "-01T00:00:00"));
+    button.setAttribute("aria-label", name + ": saved " + money(entry.saved) + " of " + money(entry.goal) +
+      " goal, " + (entry.met ? "goal met" : "below goal"));
+    const bar = document.createElement("span");
+    bar.className = "bar";
+    const fill = document.createElement("span");
+    fill.className = "fill";
+    fill.style.height = Math.max(0, entry.saved) / scale * 100 + "%";
+    const line = document.createElement("span");
+    line.className = "goal-line";
+    line.style.bottom = entry.goal / scale * 100 + "%";
+    bar.append(fill, line);
+    const label = document.createElement("small");
+    label.className = "month";
+    label.textContent = shortMonth.format(new Date(entry.month + "-01T00:00:00"));
+    const amount = document.createElement("small");
+    amount.textContent = money(entry.saved);
+    button.append(bar, label, amount);
+    button.addEventListener("click", () => {
+      monthInput.value = entry.month;
+      selectedCategory = null;
+      render();
+      list.querySelector("[aria-current=true]").focus();
+    });
+    item.append(button);
+    list.append(item);
+  }
+  let streak = 0;
+  for (let month = selected.month; streak < 120 && summarize(month).met; month = monthOffset(month, -1)) streak++;
+  $("goals-met").textContent = months.filter((entry) => entry.met).length + " of 6";
+  $("goal-streak").textContent = streak + (streak === 1 ? " month" : " months");
+  $("six-saved").textContent = money(months.reduce((sum, entry) => sum + entry.saved, 0));
 }
 
 function renderSpending(items, expenses) {
@@ -193,12 +279,8 @@ function renderTransactions(items) {
 }
 
 function render() {
-  const items = monthlyTransactions();
-  const sumType = (type) => items.reduce((sum, item) => sum + (item.type === type ? item.cents : 0), 0);
-  const income = sumType("income");
-  const expenses = sumType("expense");
-  const saved = income - expenses;
-  const goal = goals[monthInput.value] ?? defaultGoal;
+  const summary = summarize(monthInput.value);
+  const { items, income, expenses, saved, goal } = summary;
   const percent = Math.max(0, Math.floor(saved / goal * 100));
   $("balance").textContent = money(transactions.reduce((sum, item) =>
     sum + (item.type === "income" ? item.cents : -item.cents), 0));
@@ -209,6 +291,8 @@ function render() {
   $("goal-status").textContent = percent + "% of " + money(goal) + " saved";
   $("progress").value = Math.min(100, percent);
   $("history-month").textContent = monthName.format(new Date(monthInput.value + "-01T00:00:00"));
+  renderGoalProgress(summary);
+  renderTracker(summary);
   renderSpending(items, expenses);
   renderTransactions(items);
 }
