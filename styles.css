@@ -61,3 +61,4 @@ dialog{width:min(480px,calc(100% - 28px));max-height:calc(100% - 28px);border:1p
 #expenses-note.negative{font-weight:650}#budget-left.negative{color:var(--bad)}
 @media(max-width:760px){.charts{grid-template-columns:1fr}main{padding-top:27px}.goal-history{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:500px){.shell{width:calc(100% - 24px)}.top{padding:10px 0;gap:8px}.top nav{order:3;width:100%}.metrics{grid-template-columns:1fr}.card{padding:16px}.spending{justify-content:center}.legend{flex-basis:100%}th,td{padding:8px 5px}table{min-width:355px}.tracker-stats{grid-template-columns:1fr 1fr 1fr;width:100%}#budget-fields{grid-template-columns:1fr}.bar{height:80px}}
+.history-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
