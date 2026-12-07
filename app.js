@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const monthName = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" });
 const dateName = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const fullDateName = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
 const money = (cents) => currency.format(cents / 100);
 const localDate = (date) => [
   date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")
@@ -62,8 +63,38 @@ const budgetDialog = $("budget-dialog");
 const budgetForm = $("budget-form");
 const dialog = $("dialog");
 const form = $("transaction");
-const monthInput = $("month");
-monthInput.value = currentMonth;
+const monthSelect = $("month");
+const yearSelect = $("year");
+const allToggle = $("all-months");
+// The reporting period: a "YYYY-MM" month, or ALL for every month at once.
+const ALL = "all";
+let period = currentMonth;
+// Budgets, savings goals and the tracker are monthly, so with ALL selected they show the current month.
+const focusMonth = () => period === ALL ? currentMonth : period;
+const monthLong = new Intl.DateTimeFormat("en-US", { month: "long" });
+monthSelect.append(...Array.from({ length: 12 }, (_, index) =>
+  new Option(monthLong.format(new Date(2000, index, 1)), String(index + 1).padStart(2, "0"))));
+
+function syncPeriodControls() {
+  const all = period === ALL;
+  // Offer every year that has transactions, plus the current and next year.
+  const shown = Number((all ? yearSelect.value : period.slice(0, 4)) || today.getFullYear());
+  const years = transactions.map((item) => Number(item.date.slice(0, 4)));
+  const first = Math.min(today.getFullYear(), shown, ...years);
+  const last = Math.max(today.getFullYear() + 1, shown, ...years);
+  yearSelect.replaceChildren(...Array.from({ length: last - first + 1 }, (_, index) =>
+    new Option(String(last - index), String(last - index))));
+  yearSelect.value = String(shown);
+  if (!all) monthSelect.value = period.slice(5, 7);
+  monthSelect.disabled = yearSelect.disabled = all;
+  allToggle.setAttribute("aria-pressed", String(all));
+}
+
+function setPeriod(next) {
+  period = next;
+  selectedCategory = null;
+  render();
+}
 
 function setTheme(theme) {
   const dark = theme === "dark";
@@ -90,7 +121,7 @@ $("type").addEventListener("change", updateCategories);
 $("add").addEventListener("click", () => {
   form.reset();
   form.elements.description.setCustomValidity("");
-  form.elements.date.value = monthInput.value === currentMonth ? localDate(today) : monthInput.value + "-01";
+  form.elements.date.value = period === ALL || period === currentMonth ? localDate(today) : period + "-01";
   updateCategories();
   dialog.showModal();
 });
@@ -110,7 +141,8 @@ form.addEventListener("submit", (event) => {
     description, date, category: data.get("category"), type: data.get("type"),
     cents: Math.round(Number(data.get("amount")) * 100)
   });
-  monthInput.value = date.slice(0, 7);
+  // Jump to the new transaction's month, unless the user is viewing all months.
+  if (period !== ALL) period = date.slice(0, 7);
   $("filter").value = "all";
   selectedCategory = null;
   dialog.close();
@@ -168,17 +200,17 @@ budgetForm.addEventListener("submit", (event) => {
 
 $("goal-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  goals[monthInput.value] = Math.round(Number($("goal").value) * 100);
+  goals[focusMonth()] = Math.round(Number($("goal").value) * 100);
   render();
   report("Savings goal updated.", write("goals", goals));
 });
 
-monthInput.addEventListener("change", () => {
-  if (!monthInput.value) monthInput.value = currentMonth;
-  selectedCategory = null;
-  render();
-});
-$("filter").addEventListener("change", () => renderTransactions(monthlyTransactions()));
+const pickedMonth = () => yearSelect.value + "-" + monthSelect.value;
+monthSelect.addEventListener("change", () => setPeriod(pickedMonth()));
+yearSelect.addEventListener("change", () => setPeriod(pickedMonth()));
+// Turning "All months" off returns to the month still shown in the selects.
+allToggle.addEventListener("click", () => setPeriod(period === ALL ? pickedMonth() : ALL));
+$("filter").addEventListener("change", () => renderTransactions(periodTransactions()));
 
 function csvField(value) {
   let text = String(value);
@@ -216,8 +248,16 @@ $("export").addEventListener("click", () => {
   report("Exported " + transactions.length + (transactions.length === 1 ? " transaction" : " transactions") + " to CSV.", true);
 });
 
-function monthlyTransactions(month = monthInput.value) {
+function monthlyTransactions(month) {
   return transactions.filter((item) => item.date.startsWith(month + "-"));
+}
+
+function periodTransactions() {
+  return period === ALL ? transactions : monthlyTransactions(period);
+}
+
+function sumType(items, type) {
+  return items.reduce((sum, item) => sum + (item.type === type ? item.cents : 0), 0);
 }
 
 function monthOffset(month, offset) {
@@ -227,9 +267,8 @@ function monthOffset(month, offset) {
 
 function summarize(month) {
   const items = monthlyTransactions(month);
-  const sumType = (type) => items.reduce((sum, item) => sum + (item.type === type ? item.cents : 0), 0);
-  const income = sumType("income");
-  const expenses = sumType("expense");
+  const income = sumType(items, "income");
+  const expenses = sumType(items, "expense");
   const saved = income - expenses;
   const goal = goals[month] ?? defaultGoal;
   return { month, items, income, expenses, saved, goal, met: saved >= goal };
@@ -270,7 +309,7 @@ function renderTracker(selected) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = entry.met ? "met" : "";
-    if (entry.month === selected.month) button.setAttribute("aria-current", "true");
+    if (entry.month === period) button.setAttribute("aria-current", "true");
     const name = monthName.format(new Date(entry.month + "-01T00:00:00"));
     button.setAttribute("aria-label", name + ": saved " + money(entry.saved) + " of " + money(entry.goal) +
       " goal, " + (entry.met ? "goal met" : "below goal"));
@@ -290,9 +329,7 @@ function renderTracker(selected) {
     amount.textContent = money(entry.saved);
     button.append(bar, label, amount);
     button.addEventListener("click", () => {
-      monthInput.value = entry.month;
-      selectedCategory = null;
-      render();
+      setPeriod(entry.month);
       list.querySelector("[aria-current=true]").focus();
     });
     item.append(button);
@@ -323,7 +360,7 @@ function renderSpending(items, expenses) {
   $("donut-value").textContent = money(selected ? selected.cents : expenses);
   const legend = $("legend");
   legend.replaceChildren();
-  if (!totals.length) legend.textContent = "No expenses this month.";
+  if (!totals.length) legend.textContent = period === ALL ? "No expenses yet." : "No expenses this month.";
   totals.forEach((entry) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -334,7 +371,8 @@ function renderSpending(items, expenses) {
     const share = document.createElement("b");
     share.textContent = Math.round(entry.cents / expenses * 100) + "%";
     button.append(swatch, entry.name);
-    if (budgetStatus(entry.cents, budgets[entry.name]) === "over") {
+    // Limits are monthly, so an all-months total is not compared against them.
+    if (period !== ALL && budgetStatus(entry.cents, budgets[entry.name]) === "over") {
       const flag = document.createElement("span");
       flag.className = "flag";
       flag.textContent = "Over budget";
@@ -370,15 +408,16 @@ function renderBudgets(items, month) {
   $("budget-left").className = spent > total ? "negative" : "";
 
   const note = $("expenses-note");
-  note.textContent = over.length ? "⚠ " + plural(over.length) + " over budget" : "Money spent";
-  note.className = over.length ? "negative" : "";
+  const flagged = period !== ALL && over.length;
+  note.textContent = flagged ? "⚠ " + plural(over.length) + " over budget" : "Money spent";
+  note.className = flagged ? "negative" : "";
 
   const alert = $("budget-alert");
-  const period = monthName.format(new Date(month + "-01T00:00:00"));
+  const monthLabel = monthName.format(new Date(month + "-01T00:00:00"));
   alert.hidden = !over.length && !near.length;
   alert.className = "budget-alert" + (over.length ? "" : " near");
   alert.textContent = over.length
-    ? "Over budget in " + plural(over.length) + " for " + period + ": " +
+    ? "Over budget in " + plural(over.length) + " for " + monthLabel + ": " +
       over.map((row) => row.name + " by " + money(row.spent - row.limit)).join(", ") + "."
     : "Close to the limit in " + plural(near.length) + ": " +
       near.map((row) => row.name + " (" + Math.floor(row.spent / row.limit * 100) + "%)").join(", ") + ".";
@@ -434,7 +473,7 @@ function renderTransactions(items) {
     const row = rows.insertRow();
     row.insertCell().textContent = item.description;
     row.insertCell().textContent = item.category;
-    row.insertCell().textContent = dateName.format(new Date(item.date + "T00:00:00"));
+    row.insertCell().textContent = (period === ALL ? fullDateName : dateName).format(new Date(item.date + "T00:00:00"));
     const amount = row.insertCell();
     const incoming = item.type === "income";
     amount.className = incoming ? "positive" : "negative";
@@ -443,27 +482,40 @@ function renderTransactions(items) {
   if (!rows.rows.length) {
     const cell = rows.insertRow().insertCell();
     cell.colSpan = 4;
-    cell.textContent = "No matching transactions this month.";
+    cell.textContent = period === ALL ? "No matching transactions." : "No matching transactions this month.";
   }
 }
 
 function render() {
-  const summary = summarize(monthInput.value);
-  const { items, income, expenses, saved, goal } = summary;
+  const all = period === ALL;
+  syncPeriodControls();
+  const summary = summarize(focusMonth());
+  const { saved, goal } = summary;
+  const items = periodTransactions();
+  const expenses = sumType(items, "expense");
+  const focusName = monthName.format(new Date(summary.month + "-01T00:00:00"));
   const percent = Math.max(0, Math.floor(saved / goal * 100));
   $("balance").textContent = money(transactions.reduce((sum, item) =>
     sum + (item.type === "income" ? item.cents : -item.cents), 0));
-  $("income").textContent = money(income);
+  $("income-label").textContent = all ? "↙ Total income" : "↙ Monthly income";
+  $("expenses-label").textContent = all ? "↗ Total expenses" : "↗ Monthly expenses";
+  $("income").textContent = money(sumType(items, "income"));
   $("expenses").textContent = money(expenses);
+  $("savings-note").textContent = all
+    ? "Income minus expenses for " + focusName + ". Pick a month to see another."
+    : "Income minus expenses for the selected month.";
+  $("budgets-note").textContent = all
+    ? "Spending limits for each category, shown for " + focusName + ". They apply to every month."
+    : "Spending limits for each category. They apply to every month.";
   $("saved").textContent = money(saved);
   $("goal").value = goal / 100;
   $("goal-status").textContent = percent + "% of " + money(goal) + " saved";
   $("progress").value = Math.min(100, percent);
-  $("history-month").textContent = monthName.format(new Date(monthInput.value + "-01T00:00:00"));
+  $("history-month").textContent = all ? "All months" : focusName;
   renderGoalProgress(summary);
   renderTracker(summary);
   renderSpending(items, expenses);
-  renderBudgets(items, summary.month);
+  renderBudgets(summary.items, summary.month);
   renderTransactions(items);
 }
 
