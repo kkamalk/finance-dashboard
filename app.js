@@ -53,8 +53,13 @@ function write(key, value) {
 
 let transactions = read("transactions", seed);
 let goals = read("goals", {});
+// Monthly spending limits in cents, keyed by expense category. They apply to every month.
+let budgets = read("budgets", { Housing: 150000, Food: 25000, Transport: 10000, Shopping: 15000, Entertainment: 10000 });
 let selectedCategory = null;
 const defaultGoal = 350000;
+const nearLimit = 0.8;
+const budgetDialog = $("budget-dialog");
+const budgetForm = $("budget-form");
 const dialog = $("dialog");
 const form = $("transaction");
 const monthInput = $("month");
@@ -110,7 +115,55 @@ form.addEventListener("submit", (event) => {
   selectedCategory = null;
   dialog.close();
   render();
-  report("Transaction added.", write("transactions", transactions));
+  report("Transaction added." + budgetWarning(transactions[transactions.length - 1]), write("transactions", transactions));
+});
+
+function categorySpend(items, name) {
+  return items.reduce((sum, item) => sum + (item.type === "expense" && item.category === name ? item.cents : 0), 0);
+}
+
+function budgetStatus(spent, limit) {
+  if (!limit) return "unset";
+  if (spent > limit) return "over";
+  return spent >= limit * nearLimit ? "near" : "ok";
+}
+
+function budgetWarning({ type, category, date }) {
+  const limit = budgets[category];
+  if (type !== "expense" || !limit) return "";
+  const spent = categorySpend(monthlyTransactions(date.slice(0, 7)), category);
+  const status = budgetStatus(spent, limit);
+  if (status === "over") return " Warning: " + category + " is now " + money(spent - limit) + " over its monthly budget.";
+  if (status === "near") return " " + category + " has used " + Math.floor(spent / limit * 100) + "% of its monthly budget.";
+  return "";
+}
+
+function openBudgets(focusName) {
+  $("budget-fields").replaceChildren(...categories.expense.map((name) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    Object.assign(input, { type: "number", name, min: "0.01", max: "100000000", step: "0.01", placeholder: "No limit" });
+    input.value = budgets[name] ? budgets[name] / 100 : "";
+    label.append(name + " ($)", input);
+    return label;
+  }));
+  budgetDialog.showModal();
+  if (focusName) budgetForm.elements[focusName].focus();
+}
+
+$("edit-budgets").addEventListener("click", () => openBudgets());
+$("budget-cancel").addEventListener("click", () => budgetDialog.close());
+budgetForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const next = {};
+  for (const name of categories.expense) {
+    const value = budgetForm.elements[name].value;
+    if (value !== "") next[name] = Math.round(Number(value) * 100);
+  }
+  budgets = next;
+  budgetDialog.close();
+  render();
+  report("Budget limits updated.", write("budgets", budgets));
 });
 
 $("goal-form").addEventListener("submit", (event) => {
@@ -218,9 +271,7 @@ function renderTracker(selected) {
 
 function renderSpending(items, expenses) {
   const totals = categories.expense.map((name, index) => ({
-    name, color: colors[index],
-    cents: items.filter((item) => item.type === "expense" && item.category === name)
-      .reduce((sum, item) => sum + item.cents, 0)
+    name, color: colors[index], cents: categorySpend(items, name)
   })).filter((entry) => entry.cents > 0);
   const selected = totals.find((entry) => entry.name === selectedCategory);
   let start = 0;
@@ -246,7 +297,14 @@ function renderSpending(items, expenses) {
     swatch.style.background = entry.color;
     const share = document.createElement("b");
     share.textContent = Math.round(entry.cents / expenses * 100) + "%";
-    button.append(swatch, entry.name, share);
+    button.append(swatch, entry.name);
+    if (budgetStatus(entry.cents, budgets[entry.name]) === "over") {
+      const flag = document.createElement("span");
+      flag.className = "flag";
+      flag.textContent = "Over budget";
+      button.append(flag);
+    }
+    button.append(share);
     button.addEventListener("click", () => {
       selectedCategory = entry === selected ? null : entry.name;
       renderSpending(items, expenses);
@@ -254,6 +312,81 @@ function renderSpending(items, expenses) {
     });
     legend.append(button);
   });
+}
+
+function renderBudgets(items, month) {
+  const rows = categories.expense.map((name, index) => {
+    const spent = categorySpend(items, name);
+    const limit = budgets[name] || 0;
+    return { name, color: colors[index], spent, limit, status: budgetStatus(spent, limit) };
+  });
+  const limited = rows.filter((row) => row.limit);
+  const total = limited.reduce((sum, row) => sum + row.limit, 0);
+  const spent = limited.reduce((sum, row) => sum + row.spent, 0);
+  const over = rows.filter((row) => row.status === "over");
+  const near = rows.filter((row) => row.status === "near");
+  const plural = (count) => count + (count === 1 ? " category" : " categories");
+
+  $("budget-total").textContent = limited.length ? money(total) : "No limits set";
+  $("budget-spent").textContent = money(spent);
+  $("budget-left-label").textContent = spent > total ? "Over budget" : "Left to spend";
+  $("budget-left").textContent = money(Math.abs(total - spent));
+  $("budget-left").className = spent > total ? "negative" : "";
+
+  const note = $("expenses-note");
+  note.textContent = over.length ? "⚠ " + plural(over.length) + " over budget" : "Money spent";
+  note.className = over.length ? "negative" : "";
+
+  const alert = $("budget-alert");
+  const period = monthName.format(new Date(month + "-01T00:00:00"));
+  alert.hidden = !over.length && !near.length;
+  alert.className = "budget-alert" + (over.length ? "" : " near");
+  alert.textContent = over.length
+    ? "Over budget in " + plural(over.length) + " for " + period + ": " +
+      over.map((row) => row.name + " by " + money(row.spent - row.limit)).join(", ") + "."
+    : "Close to the limit in " + plural(near.length) + ": " +
+      near.map((row) => row.name + " (" + Math.floor(row.spent / row.limit * 100) + "%)").join(", ") + ".";
+
+  const list = $("budget-list");
+  list.replaceChildren(...rows.map((row) => {
+    const item = document.createElement("li");
+    item.className = "budget-row " + row.status;
+    const head = document.createElement("div");
+    head.className = "budget-head";
+    const swatch = document.createElement("span");
+    swatch.className = "swatch";
+    swatch.style.background = row.color;
+    const name = document.createElement("strong");
+    name.textContent = row.name;
+    const tag = document.createElement("span");
+    tag.className = "budget-tag";
+    tag.textContent = { unset: "No limit", ok: "On budget", near: "Near limit", over: "Over budget" }[row.status];
+    head.append(swatch, name, tag);
+    item.append(head);
+    const detail = document.createElement("small");
+    if (row.limit) {
+      const percent = Math.floor(row.spent / row.limit * 100);
+      const meter = document.createElement("div");
+      meter.className = "meter";
+      meter.setAttribute("aria-hidden", "true");
+      const fill = document.createElement("span");
+      fill.style.width = Math.min(100, percent) + "%";
+      meter.append(fill);
+      detail.textContent = money(row.spent) + " of " + money(row.limit) + " · " + percent + "% · " +
+        (row.status === "over" ? money(row.spent - row.limit) + " over" : money(row.limit - row.spent) + " left");
+      item.append(meter, detail);
+    } else {
+      detail.textContent = money(row.spent) + " spent";
+      const set = document.createElement("button");
+      set.type = "button";
+      set.className = "secondary set-limit";
+      set.textContent = "Set limit";
+      set.setAttribute("aria-label", "Set a limit for " + row.name);
+      set.addEventListener("click", () => openBudgets(row.name));
+      item.append(detail, set);
+    }
+    return item;
+  }));
 }
 
 function renderTransactions(items) {
@@ -294,6 +427,7 @@ function render() {
   renderGoalProgress(summary);
   renderTracker(summary);
   renderSpending(items, expenses);
+  renderBudgets(items, summary.month);
   renderTransactions(items);
 }
 
