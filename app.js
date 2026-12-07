@@ -180,6 +180,42 @@ monthInput.addEventListener("change", () => {
 });
 $("filter").addEventListener("change", () => renderTransactions(monthlyTransactions()));
 
+function csvField(value) {
+  let text = String(value);
+  // Keep spreadsheet apps from treating text such as "=SUM(...)" as a formula.
+  if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+  return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+}
+
+function transactionsCsv(items) {
+  const header = ["Date", "Description", "Category", "Type", "Amount (USD)"];
+  const lines = items.slice().sort((a, b) => a.date.localeCompare(b.date)).map((item) => [
+    item.date, item.description, item.category, item.type === "income" ? "Income" : "Expense",
+    (item.type === "income" ? "" : "-") + (item.cents / 100).toFixed(2)
+  ]);
+  // Amounts are numbers we format, so they skip the formula guard in csvField.
+  return [header, ...lines].map((cells) => cells.map((cell, index) =>
+    index === 4 ? cell : csvField(cell)).join(",")).join("\r\n") + "\r\n";
+}
+
+$("export").addEventListener("click", () => {
+  if (!transactions.length) {
+    report("There are no transactions to export.", true);
+    return;
+  }
+  // The byte order mark lets Excel read the file as UTF-8.
+  const blob = new Blob(["﻿" + transactionsCsv(transactions)], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "transactions-" + localDate(new Date()) + ".csv";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+  report("Exported " + transactions.length + (transactions.length === 1 ? " transaction" : " transactions") + " to CSV.", true);
+});
+
 function monthlyTransactions(month = monthInput.value) {
   return transactions.filter((item) => item.date.startsWith(month + "-"));
 }
